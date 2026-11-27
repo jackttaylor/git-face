@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+'use strict';
+// `git open` — open Git Face for the repository you are in.
+// Because this file is called git-open and sits on PATH, git runs it for `git open`.
+
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const { spawn, execFileSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const { startServer } = require(path.join(ROOT, 'server.js'));
+const VERSION = require(path.join(ROOT, 'package.json')).version;
+
+const argv = process.argv.slice(2);
+const flag = (name) => argv.includes(name);
+const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
+
+if (flag('-h') || flag('--help')) {
+  console.log(`Usage: git open [path] [options]
+
+Opens Git Face, a browser-based git client, for the repository at [path]
+(default: the current directory).
+
+Options:
+  --no-browser   print the URL instead of opening a browser
+  --fg           run in the foreground (Ctrl+C to stop) instead of in the background
+  --port <n>     use a fixed port (default: a free random port)
+  -h, --help     show this help`);
+  process.exit(0);
+}
+
+const positional = argv.filter((a, i) => !a.startsWith('-') && argv[i - 1] !== '--port');
+const startDir = path.resolve(positional[0] || process.cwd());
+
+function repoRoot(dir) {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return null;
+  }
+}
+
+function gitDir(root) {
+  const d = execFileSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root }).toString().trim();
+  return d;
+}
+
+function openBrowser(url) {
+  const p = process.platform;
+  const [cmd, args] = p === 'darwin' ? ['open', [url]]
+    : p === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
+    : ['xdg-open', [url]];
+  try {
+    const c = spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true });
+    c.on('error', () => console.log(`Open this URL in your browser: ${url}`));
+    c.unref();
+  } catch {
+    console.log(`Open this URL in your browser: ${url}`);
+  }
+}
+
+function pingExisting(info) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: info.port, path: '/api/ping', method: 'GET', headers: { 'x-gitface-token': info.token, host: `127.0.0.1:${info.port}` }, timeout: 1000 }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.end();
+  });
+}
+
+// ---- child mode: actually run the server (spawned detached by the parent) ----
+if (process.env.GITFACE_SERVE_REPO) {
+  const repo = process.env.GITFACE_SERVE_REPO;
+  const lockFile = path.join(gitDir(repo), 'gitface.json');
+  const srv = startServer({
+    repo,
+    port: Number(process.env.GITFACE_PORT) || 0,
+    onListening(url, port) {
+      try { fs.writeFileSync(lockFile, JSON.stringify({ port, token: srv.token, pid: process.pid, url, version: VERSION })); } catch {}
+      if (process.send) { process.send({ url }); process.disconnect(); }
+    },
+  });
+  srv.server.on('error', (e) => { if (process.send) process.send({ error: e.message }); process.exit(1); });
+  srv.idleCheck();
+  const cleanup = () => { try { const cur = JSON.parse(fs.readFileSync(lockFile, 'utf8')); if (cur.pid === process.pid) fs.unlinkSync(lockFile); } catch {} };
+  process.on('exit', cleanup);
+  process.on('SIGINT', () => process.exit(0));
+  process.on('SIGTERM', () => process.exit(0));
+  return;
+}
+
+// ---- normal mode ----
+(async () => {
+  const repo = repoRoot(startDir);
+  if (!repo) {
+    console.error(`git open: ${startDir} is not inside a git repository`);
+    process.exit(1);
+  }
+
+  const lockFile = path.join(gitDir(repo), 'gitface.json');
+  const show = (url) => {
+    if (flag('--no-browser')) console.log(url);
+    else { openBrowser(url); console.log(`Git Face is open for ${repo}`); }
+  };
+
+  // Reuse an instance that is already running for this repository.
+  try {
+    const info = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    if (await pingExisting(info)) {
+      if (info.version === VERSION) { show(info.url); return; }
+      // An older Git Face is still running for this repo: replace it with this version.
+      try { process.kill(info.pid); } catch {}
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  } catch {}
+
+  if (flag('--fg')) {
+    const srv = startServer({
+      repo,
+      port: Number(opt('--port')) || 0,
+      onListening(url) { console.log(`Git Face running at ${url}\nPress Ctrl+C to stop.`); if (!flag('--no-browser')) openBrowser(url); },
+    });
+    srv.server.on('error', (e) => { console.error(`git open: ${e.message}`); process.exit(1); });
+    return;
+  }
+
+  const child = spawn(process.execPath, [__filename], {
+    detached: true,
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    env: Object.assign({}, process.env, { GITFACE_SERVE_REPO: repo, GITFACE_PORT: opt('--port') || '' }),
+    windowsHide: true,
+  });
+  const timer = setTimeout(() => { console.error('git open: server did not start in time'); process.exit(1); }, 10000);
+  child.on('message', (m) => {
+    clearTimeout(timer);
+    if (m.error) { console.error(`git open: ${m.error}`); process.exit(1); }
+    show(m.url);
+    child.unref();
+    if (child.channel) child.channel.unref();
+    process.exit(0);
+  });
+  child.on('exit', (code) => { clearTimeout(timer); console.error(`git open: server exited (${code})`); process.exit(1); });
+})();

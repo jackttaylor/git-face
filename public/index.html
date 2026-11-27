@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Git Face</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='4' cy='3' r='2' fill='%23e0662f'/%3E%3Ccircle cx='4' cy='13' r='2' fill='%23e0662f'/%3E%3Ccircle cx='12' cy='6' r='2' fill='%23e0662f'/%3E%3Cpath d='M4 5v6M12 8c0 3-8 2-8 3' stroke='%23e0662f' stroke-width='1.5' fill='none'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="tb-item tb-repo" title="">
+    <div class="tb-label">Repository</div>
+    <div class="tb-value" id="repo-name">…</div>
+  </div>
+  <button class="tb-item tb-branch" id="branch-btn" title="Switch branch">
+    <div class="tb-label">Current branch</div>
+    <div class="tb-value"><span id="branch-name">…</span> <span class="caret">▾</span></div>
+  </button>
+  <button class="tb-item tb-sync" id="sync-btn">
+    <div class="tb-label" id="sync-label">Fetch origin</div>
+    <div class="tb-value" id="sync-value">…</div>
+  </button>
+  <div class="tb-spark" id="tb-spark" title="Commits per day, last 30 days"></div>
+  <div class="tb-spacer"></div>
+  <div class="tb-live" id="tb-live" title="Watching your files for changes"><span class="live-dot"></span><span id="live-text">Connecting…</span></div>
+  <div class="tb-links" id="tb-links"></div>
+</header>
+
+<div class="shell">
+<nav class="rail" aria-label="Views">
+  <button class="rail-btn" data-view="ops" title="Command centre: live replay, branch map, event feed and telemetry">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="4"/><rect x="14" y="10" width="7" height="11"/><rect x="3" y="13" width="7" height="8"/></svg><span>Ops</span></button>
+  <button class="rail-btn active" data-view="workspace" title="Changes, history, branches and stash">
+    <svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h13" /></svg><span>Work</span></button>
+  <button class="rail-btn" data-view="map" title="Live map of every branch and commit">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M5 8.2v7.6M7 6.5c6 0 9 1.5 10 4M7 17.5c6 0 9-1.5 10-4"/></svg><span>Map</span></button>
+  <button class="rail-btn" data-view="time" title="Replay the repository's growth">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/><path d="M3 4v4h4"/></svg><span>Replay</span></button>
+  <button class="rail-btn" data-view="pulse" title="Activity, contributors and code map">
+    <svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg><span>Pulse</span></button>
+</nav>
+
+<div class="layout view active" id="view-workspace">
+  <aside class="sidebar">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="changes">Changes <span class="count" id="changes-count"></span></button>
+      <button class="tab" data-tab="history">History</button>
+      <button class="tab" data-tab="branches">Branches</button>
+      <button class="tab" data-tab="stash">Stash <span class="count" id="stash-count"></span></button>
+    </nav>
+
+    <section class="pane active" id="pane-changes">
+      <div id="op-banner" class="banner hidden"></div>
+      <div class="file-lists">
+        <div class="list-head">
+          <span>Staged <span class="muted" id="staged-n"></span></span>
+          <button class="link-btn" id="unstage-all">Unstage all</button>
+        </div>
+        <ul class="files" id="staged-list"></ul>
+        <div class="list-head">
+          <span>Changes <span class="muted" id="unstaged-n"></span></span>
+          <span>
+            <button class="link-btn" id="stash-all">Stash</button>
+            <button class="link-btn" id="stage-all">Stage all</button>
+          </span>
+        </div>
+        <ul class="files" id="unstaged-list"></ul>
+      </div>
+      <form class="commit-box" id="commit-form">
+        <input id="commit-summary" placeholder="Summary (required)" autocomplete="off" maxlength="200">
+        <textarea id="commit-desc" placeholder="Description" rows="3"></textarea>
+        <label class="check"><input type="checkbox" id="commit-amend"> Amend last commit</label>
+        <button type="submit" class="primary" id="commit-btn" disabled>Commit</button>
+        <div class="commit-foot" id="commit-foot"></div>
+      </form>
+    </section>
+
+    <section class="pane" id="pane-history">
+      <div class="pane-tools"><input type="search" id="history-search" placeholder="Search commit messages"></div>
+      <ul class="commits" id="commit-list"></ul>
+    </section>
+
+    <section class="pane" id="pane-branches">
+      <div class="pane-tools">
+        <input type="search" id="branch-filter" placeholder="Filter branches">
+        <button id="new-branch-btn">New branch</button>
+      </div>
+      <div class="branch-lists">
+        <div class="list-head"><span>Local</span></div>
+        <ul class="branches" id="local-branches"></ul>
+        <div class="list-head"><span>Remote</span></div>
+        <ul class="branches" id="remote-branches"></ul>
+      </div>
+    </section>
+
+    <section class="pane" id="pane-stash">
+      <div class="pane-tools">
+        <input id="stash-msg" placeholder="Stash message (optional)">
+        <button id="stash-btn">Stash changes</button>
+      </div>
+      <ul class="stashes" id="stash-list"></ul>
+    </section>
+  </aside>
+
+  <main class="main" id="main">
+    <div class="empty">Select a file to see its changes.</div>
+  </main>
+</div>
+
+<section class="view ops-view" id="view-ops">
+  <div class="ops-grid">
+    <div class="panel p-feed">
+      <header class="ph"><span class="led on"></span><b>EVENT FEED</b><span class="ph-id">FD-01</span><span class="ph-r" id="ops-feed-n"></span></header>
+      <ul class="feed" id="ops-feed"></ul>
+    </div>
+    <div class="panel p-replay">
+      <header class="ph"><span class="led on"></span><b>REPO GROWTH // REPLAY</b><span class="ph-id">RP-02</span><span class="ph-r" id="ops-replay-meta">PRESENT</span></header>
+      <div class="slot" id="slot-replay"></div>
+    </div>
+    <div class="panel p-tele">
+      <header class="ph"><span class="led on"></span><b>TELEMETRY</b><span class="ph-id">TL-03</span><span class="ph-r" id="ops-clock"></span></header>
+      <dl class="kv" id="ops-kv"></dl>
+    </div>
+    <div class="panel p-map">
+      <header class="ph"><span class="led on"></span><b>BRANCH NETWORK</b><span class="ph-id">BN-04</span><span class="ph-r">ALL REFS</span></header>
+      <div class="slot" id="slot-map"></div>
+    </div>
+    <div class="panel p-crew">
+      <header class="ph"><span class="led"></span><b>COMMIT RATE / OPERATORS</b><span class="ph-id">OP-05</span></header>
+      <div class="rate" id="ops-rate"></div>
+      <ul class="crew" id="ops-crew"></ul>
+    </div>
+  </div>
+</section>
+
+<section class="view viz-view" id="view-map">
+  <div class="viz-toolbar">
+    <div class="viz-title"><b>Branch map</b> <span class="muted" id="map-sub"></span></div>
+    <div class="seg" id="map-range">
+      <button data-n="300">300</button><button data-n="1500" class="on">1.5k</button><button data-n="6000">6k</button>
+    </div>
+    <button id="map-head">Jump to HEAD</button>
+    <button id="map-fit">Fit all</button>
+  </div>
+  <div class="viz-stage" id="map-stage">
+    <canvas id="map-canvas"></canvas>
+    <canvas id="map-mini" class="minimap"></canvas>
+    <div class="viz-legend" id="map-legend"></div>
+    <div class="viz-tip hidden" id="map-tip"></div>
+    <div class="viz-hint">Drag to pan · scroll to zoom · click a commit to open it</div>
+  </div>
+</section>
+
+<section class="view viz-view" id="view-time">
+  <div class="viz-toolbar">
+    <div class="viz-title"><b>Replay</b> <span class="muted" id="tm-sub"></span></div>
+    <button id="tm-play" class="primary">▶ Play</button>
+    <div class="seg" id="tm-speed">
+      <button data-s="0.5">½×</button><button data-s="1" class="on">1×</button><button data-s="4">4×</button><button data-s="16">16×</button>
+    </div>
+    <button id="tm-fit">Fit</button>
+  </div>
+  <div class="viz-stage" id="tm-stage">
+    <canvas id="tm-canvas"></canvas>
+    <div class="tm-hud">
+      <div class="tm-date" id="tm-date">…</div>
+      <div class="tm-counts" id="tm-counts"></div>
+    </div>
+    <ul class="tm-feed" id="tm-feed"></ul>
+    <div class="viz-legend" id="tm-legend"></div>
+    <div class="viz-tip hidden" id="tm-tip"></div>
+  </div>
+  <div class="tm-scrub">
+    <canvas id="tm-hist"></canvas>
+    <input type="range" id="tm-range" min="0" max="0" value="0" aria-label="Position in history">
+  </div>
+</section>
+
+<section class="view viz-view" id="view-pulse">
+  <div class="viz-toolbar">
+    <div class="viz-title"><b>Pulse</b> <span class="muted" id="pulse-sub"></span></div>
+  </div>
+  <div class="pulse" id="pulse"></div>
+</section>
+</div>
+<footer class="statusbar">
+  <div class="sb-cell"><span class="led on" id="sb-led"></span><span class="sb-k">LINK</span><b id="sb-link">—</b></div>
+  <div class="sb-cell"><span class="sb-k">HEAD</span><b id="sb-head">—</b></div>
+  <div class="ticker" aria-label="Live event ticker"><div class="ticker-track" id="ticker"></div></div>
+  <div class="sb-cell"><span class="sb-k">UTC</span><b id="sb-utc">—</b></div>
+  <div class="sb-cell"><span class="sb-k">GIT FACE</span><b id="sb-ver">—</b></div>
+</footer>
+<div class="viz-tip hidden" id="chart-tip"></div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="modal-root"></div>
+<script src="viz/lanes.js"></script>
+<script src="app.js"></script>
+<script src="viz/map.js"></script>
+<script src="viz/replay.js"></script>
+<script src="viz/pulse.js"></script>
+<script src="viz/ops.js"></script>
+</body>
+</html>
