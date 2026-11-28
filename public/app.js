@@ -96,6 +96,7 @@ const confirmBox = (title, text, okText = 'OK', danger = false) => modal({ title
 
 // ---------- state ----------
 const S = {
+  rebased: new Set(), // branches rebased in this session (offer force push instead of pull)
   info: null,
   status: null,
   tab: 'changes',
@@ -130,7 +131,7 @@ function renderTopbar() {
     document.title = `${info.name} · Git Face`;
   }
   if (!st) return;
-  $('#branch-name').textContent = st.branch || `detached at ${(st.oid || '').slice(0, 7)}`;
+  $('#branch-name').textContent = st.branch || (st.state === 'rebasing' ? `rebasing${S.rebase && S.rebase.head ? ' ' + S.rebase.head : ''}…` : `detached at ${(st.oid || '').slice(0, 7)}`);
 
   const remote = info && info.remotes.length ? (st.upstream ? st.upstream.split('/')[0] : (info.remotes.find((r) => r.name === 'origin') || info.remotes[0]).name) : null;
   const label = $('#sync-label');
@@ -142,6 +143,10 @@ function renderTopbar() {
     label.textContent = 'Not on the remote yet';
     value.textContent = `Publish branch`;
     btn.dataset.action = 'push';
+  } else if (st.behind > 0 && st.ahead > 0 && S.rebased.has(st.branch)) {
+    label.textContent = 'Rebased: remote has the old commits';
+    value.innerHTML = `Force push <span class="badge">↑${st.ahead}</span>`;
+    btn.dataset.action = 'forcepush';
   } else if (st.behind > 0) {
     label.textContent = st.ahead > 0 ? `${st.ahead} to push, ${st.behind} to pull` : `${st.behind} new from ${remote}`;
     value.innerHTML = `Pull ${esc(remote)} <span class="badge">↓${st.behind}</span>${st.ahead ? `<span class="badge">↑${st.ahead}</span>` : ''}`;
@@ -178,7 +183,7 @@ $('#sync-btn').addEventListener('click', async () => {
   const action = btn.dataset.action;
   if (!action) return;
   const v = $('#sync-value');
-  v.innerHTML = `<span class="spin"></span> ${action === 'fetch' ? 'Fetching' : action === 'pull' ? 'Pulling' : 'Pushing'}…`;
+  v.innerHTML = `<span class="spin"></span> ${action === 'fetch' ? 'Fetching' : action === 'pull' ? 'Pulling' : action === 'forcepush' ? 'Force pushing' : 'Pushing'}…`;
   btn.disabled = true;
   if (action === 'fetch') {
     const r = await act(() => POST('/api/fetch'));
@@ -187,8 +192,19 @@ $('#sync-btn').addEventListener('click', async () => {
     await act(() => POST('/api/pull'), { okMsg: 'Pulled' });
     S.lastFetch = Date.now();
     S.commits = []; if (S.tab === 'history') loadHistory(true);
+  } else if (action === 'forcepush') {
+    if (await confirmBox('Force push rebased branch?', `You rebased <b>${esc(S.status.branch)}</b>, so its commits have new IDs and the copy on the remote still has the old ones. <b>Force push (with lease)</b> replaces the remote branch with yours. It refuses if someone else pushed to it since you last fetched, so their work can't be lost silently.<br><br>Don't Pull here: that would merge the old commits back in.`, 'Force push', true)) {
+      const r = await act(() => POST('/api/push', { force: true }), { okMsg: 'Force pushed (with lease)' });
+      if (r) S.rebased.delete(S.status.branch);
+    }
   } else if (action === 'push') {
-    await act(() => POST('/api/push'), { okMsg: 'Pushed' });
+    let failed = '';
+    const r = await act(() => POST('/api/push').catch((e) => { failed = e.message; throw e; }), { okMsg: 'Pushed' });
+    if (!r && /rejected|non-fast-forward|fetch first|stale info/i.test(failed)
+      && await confirmBox('Push was rejected', `The remote has commits your branch doesn't, which is normal after a rebase or amend. <b>Force push (with lease)</b> replaces the remote branch with yours, but refuses if someone else pushed to it since you last fetched. If you haven't rebased, Pull instead.`, 'Force push', true)) {
+      await act(() => POST('/api/push', { force: true }), { okMsg: 'Force pushed (with lease)' });
+      S.rebased.delete(S.status.branch);
+    }
   }
   btn.disabled = false;
   renderTopbar();
@@ -219,8 +235,8 @@ async function openBranchMenu() {
     const m = (n) => !f || n.toLowerCase().includes(f);
     const loc = data.local.filter((b) => m(b.name));
     const rem = data.remote.filter((b) => m(b.name) && !localNames.has(b.name.split('/').slice(1).join('/')));
-    const row = (b, remote) => `<button class="bm-item ${b.current ? 'current' : ''}" data-name="${esc(b.name)}" data-remote="${remote ? 1 : 0}" ${b.current ? 'disabled' : ''}>
-      <span class="bm-check">${b.current ? '●' : ''}</span><span class="bm-name">${esc(b.name)}</span><span class="bm-track">${esc(trackText(b.track))}</span><span class="bm-when">${ago(b.time)}</span></button>`;
+    const row = (b, remote) => `<div class="bm-item ${b.current ? 'current' : ''}" role="button" tabindex="${b.current ? -1 : 0}" data-name="${esc(b.name)}" data-remote="${remote ? 1 : 0}">
+      <span class="bm-check">${b.current ? '●' : ''}</span><span class="bm-name">${esc(b.name)}</span><span class="bm-track">${esc(trackText(b.track))}</span><span class="bm-when">${ago(b.time)}</span>${b.current ? '<span></span>' : `<button class="bm-rebase" data-rebase title="Rebase ${esc(S.status && S.status.branch || 'the current branch')} onto ${esc(b.name)}">Rebase onto</button>`}</div>`;
     branchMenu.querySelector('.bm-list').innerHTML =
       `<div class="bm-sec">LOCAL</div>${loc.map((b) => row(b, false)).join('') || '<div class="bm-empty">No match</div>'}` +
       (rem.length ? `<div class="bm-sec">REMOTE ONLY</div>${rem.map((b) => row(b, true)).join('')}` : '');
@@ -229,15 +245,20 @@ async function openBranchMenu() {
   input.addEventListener('input', render);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeBranchMenu();
-    if (e.key === 'Enter') { const first = branchMenu.querySelector('.bm-item:not([disabled])'); if (first) first.click(); else branchMenu.querySelector('#bm-new').click(); }
+    if (e.key === 'Enter') { const first = branchMenu.querySelector('.bm-item:not(.current)'); if (first) first.click(); else branchMenu.querySelector('#bm-new').click(); }
   });
   branchMenu.querySelector('.bm-list').addEventListener('click', async (e) => {
     const it = e.target.closest('.bm-item');
-    if (!it || it.disabled) return;
+    if (!it || it.classList.contains('current')) return;
     const name = it.dataset.name;
     const remote = it.dataset.remote === '1';
     closeBranchMenu();
-    await switchBranch(name, remote);
+    if (e.target.closest('[data-rebase]')) await startRebase(name);
+    else await switchBranch(name, remote);
+  });
+  branchMenu.querySelector('.bm-list').addEventListener('keydown', (e) => {
+    const it = e.target.closest('.bm-item');
+    if (it && e.target === it && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); it.click(); }
   });
   branchMenu.querySelector('#bm-new').addEventListener('click', async () => {
     const typed = input.value.trim();
@@ -294,9 +315,15 @@ async function fileAction(a, f) {
       && !(await confirmBox('Conflict markers still present', `<code>${esc(f.path)}</code> still contains <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> / <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> markers. Mark it resolved anyway?`, 'Mark resolved', true))) return;
     await act(() => POST('/api/stage', { paths: [f.path] }));
   } else if (a === 'ours' || a === 'theirs') {
-    const who = a === 'ours' ? `your version (${esc(S.status.branch || 'HEAD')})` : 'the incoming version';
+    // In a rebase git's "ours" is the branch being rebased onto and "theirs" is your commit being replayed, so swap.
+    const rebasing = S.status.state === 'rebasing';
+    const side = rebasing ? (a === 'ours' ? 'theirs' : 'ours') : a;
+    const onto = (S.rebase && S.rebase.onto) || 'the target branch';
+    const who = rebasing
+      ? (a === 'ours' ? 'the version from your commit' : `the version from <b>${esc(onto)}</b>`)
+      : (a === 'ours' ? `your version (${esc(S.status.branch || 'HEAD')})` : 'the incoming version');
     if (await confirmBox('Resolve whole file?', `Replace <code>${esc(f.path)}</code> with ${who} and mark it resolved. The other side's changes to this file are dropped.`, 'Resolve')) {
-      await act(() => POST('/api/resolve', { path: f.path, side: a }));
+      await act(() => POST('/api/resolve', { path: f.path, side }));
     }
   } else if (a === 'stage') await act(() => POST('/api/stage', { paths: [f.path] }));
   else if (a === 'unstage') await act(() => POST('/api/unstage', { paths: f.orig ? [f.path, f.orig] : [f.path] }));
@@ -339,6 +366,8 @@ function renderChanges() {
         <div class="actions"><button class="primary" id="merge-continue" ${conflicts ? 'disabled' : ''}>Commit merge</button><button id="merge-abort">Abort merge</button></div>`;
       $('#merge-continue').onclick = () => act(() => POST('/api/merge/continue'), { okMsg: 'Merge committed' });
       $('#merge-abort').onclick = async () => { if (await confirmBox('Abort merge?', 'Your branch goes back to how it was before the merge.', 'Abort merge', true)) act(() => POST('/api/merge/abort')); };
+    } else if (st.state === 'rebasing') {
+      renderRebaseBanner(banner, conflicts);
     } else {
       banner.innerHTML = `<div><b>${st.state === 'rebasing' ? 'Rebase' : 'Cherry-pick'} in progress.</b> Finish or abort it from the terminal (<code>git ${st.state === 'rebasing' ? 'rebase' : 'cherry-pick'} --continue</code> / <code>--abort</code>).</div>`;
     }
@@ -424,7 +453,9 @@ async function showFileDiff() {
     <div class="actions">${sel.staged
       ? '<button data-a="unstage">Unstage file</button>'
       : sel.conflict
-        ? '<button data-a="ours">Use my version</button><button data-a="theirs">Use their version</button><button class="primary" data-a="stage">Mark resolved</button>'
+        ? (S.status && S.status.state === 'rebasing'
+          ? `<button data-a="ours">Use my commit's version</button><button data-a="theirs">Use ${esc((S.rebase && S.rebase.onto) || 'target')}'s version</button><button class="primary" data-a="stage">Mark resolved</button>`
+          : '<button data-a="ours">Use my version</button><button data-a="theirs">Use their version</button><button class="primary" data-a="stage">Mark resolved</button>')
         : '<button data-a="discard">Discard</button><button class="primary" data-a="stage">Stage file</button>'}</div></div>`);
   head.addEventListener('click', (e) => {
     const a = e.target.closest('[data-a]');
@@ -462,7 +493,7 @@ async function renderConflict(main, sel) {
     return `<tr class="cf-${cls}"><td class="ln">${i + 1}</td><td class="code">${esc(line)}</td></tr>`;
   });
   main.appendChild(h(`<div class="cf-help">${blocks
-    ? `${blocks} conflict${blocks > 1 ? 's' : ''} in this file. <span class="cf-key cf-ours">Blue</span> is your branch, <span class="cf-key cf-theirs">green</span> is the incoming change. Edit the file in your editor to keep what you want and delete the marker lines, or take one whole side with the buttons above.`
+    ? `${blocks} conflict${blocks > 1 ? 's' : ''} in this file. ${S.status && S.status.state === 'rebasing' ? `<span class="cf-key cf-ours">Blue</span> is ${esc((S.rebase && S.rebase.onto) || 'the branch you are rebasing onto')}, <span class="cf-key cf-theirs">green</span> is your commit being replayed.` : '<span class="cf-key cf-ours">Blue</span> is your branch, <span class="cf-key cf-theirs">green</span> is the incoming change.'} Edit the file in your editor to keep what you want and delete the marker lines, or take one whole side with the buttons above.`
     : 'No conflict markers left in this file. Click Mark resolved when you are happy with it.'}</div>`));
   const wrap = h('<div class="dfile"><div class="dbody"></div></div>');
   wrap.querySelector('.dbody').appendChild(h(`<table class="diff"><tbody>${rows.join('')}</tbody></table>`));
@@ -721,7 +752,7 @@ function renderBranches() {
     const li = h(`<li class="${br.current ? 'current sel' : ''}" title="${esc(br.subject)}">
       <span>${br.current ? '✓' : '&nbsp;&nbsp;'}</span><span class="bname">${esc(br.name)}</span>
       <span class="track">${esc(trackText(br.track))}</span><span class="when">${ago(br.time)}</span>
-      <span class="row-actions">${br.current ? '' : '<button class="icon-btn" data-a="merge" title="Merge into current branch">⤵</button>'}
+      <span class="row-actions">${br.current ? '' : '<button class="icon-btn" data-a="rebase" title="Rebase current branch onto this">⤴</button><button class="icon-btn" data-a="merge" title="Merge into current branch">⤵</button>'}
         <button class="icon-btn" data-a="rename" title="Rename">✎</button>
         ${br.current ? '' : '<button class="icon-btn" data-a="delete" title="Delete">🗑</button>'}</span></li>`);
     li.onclick = (e) => {
@@ -736,7 +767,7 @@ function renderBranches() {
     const local = br.name.split('/').slice(1).join('/');
     const li = h(`<li title="${esc(br.subject)}"><span>&nbsp;&nbsp;</span><span class="bname">${esc(br.name)}</span>
       ${localNames.has(local) ? '<span class="track">has local</span>' : ''}<span class="when">${ago(br.time)}</span>
-      <span class="row-actions"><button class="icon-btn" data-a="merge" title="Merge into current branch">⤵</button></span></li>`);
+      <span class="row-actions"><button class="icon-btn" data-a="rebase" title="Rebase current branch onto this">⤴</button><button class="icon-btn" data-a="merge" title="Merge into current branch">⤵</button></span></li>`);
     li.onclick = (e) => {
       const a = e.target.closest('[data-a]');
       if (a) { e.stopPropagation(); branchAction(a.dataset.a, br); return; }
@@ -770,8 +801,71 @@ async function switchBranch(name, remote) {
   }
 }
 
+// ---------- rebase ----------
+async function startRebase(onto) {
+  const cur = S.status && S.status.branch;
+  if (!cur) { toast('Can\'t rebase here', 'You are not on a branch (detached HEAD). Switch to a branch first.', 'error'); return; }
+  if (S.status.state) { toast('Finish the current operation first', `A ${S.status.state.replace(/ing$/, '')} is already in progress. Finish or abort it in Work › Changes.`, 'error'); setView('workspace'); setTab('changes'); return; }
+  const pushed = !!S.status.upstream;
+  const ok = await confirmBox(`Rebase ${cur} onto ${onto}?`,
+    `Your commits on <b>${esc(cur)}</b> that aren't on <b>${esc(onto)}</b> are replayed, one by one, on top of <b>${esc(onto)}</b>. This rewrites them with new IDs, giving a straight history without a merge commit.` +
+    (S.status.files.length ? '<br><br>Uncommitted changes are stashed for the rebase and put back afterwards.' : '') +
+    (pushed ? `<br><br><b>Heads up:</b> ${esc(cur)} has an upstream. If it's already pushed, you will need to force push afterwards (Git Face offers this when you push).` : '') +
+    '<br><br>If a commit conflicts, the rebase pauses so you can fix it, skip it, or abort and go back to exactly where you started.',
+    'Rebase');
+  if (!ok) return;
+  GF.log('OP', `REBASE ${cur} onto ${onto} started`);
+  const r = await act(() => POST('/api/rebase', { onto }));
+  S.commits = [];
+  if (S.tab === 'branches') loadBranches();
+  if (S.tab === 'history') loadHistory(true);
+  if (r && r.conflict) rebasePaused();
+  else if (r) {
+    const up = /is up to date/i.test(r.output || '');
+    if (!up) { S.rebased.add(cur); renderTopbar(); }
+    toast(up ? `${cur} is already up to date with ${onto}` : `Rebased ${cur} onto ${onto}`, r.output, 'ok');
+    GF.log('OP', up ? `REBASE ${cur} already on ${onto}` : `REBASE ${cur} onto ${onto} complete`);
+  }
+}
+function rebasePaused() {
+  toast('Rebase paused on a conflict', 'Fix the conflicted files in Work › Changes and mark them resolved, then press Continue. Or skip that commit, or abort to go back.', 'error');
+  GF.log('ALERT', 'REBASE paused: conflict needs resolving');
+  setView('workspace');
+  setTab('changes');
+}
+async function rebaseStep(kind) {
+  const r = await act(() => POST(`/api/rebase/${kind}`));
+  S.commits = [];
+  if (!r) return;
+  if (r.conflict) return rebasePaused();
+  const p = await GET('/api/rebase/progress').catch(() => ({ active: false }));
+  if (!p.active) { if (S.rebase && S.rebase.head) { S.rebased.add(S.rebase.head); renderTopbar(); } toast('Rebase complete', null, 'ok', 3000); GF.log('OP', `REBASE complete${S.rebase && S.rebase.head ? ` (${S.rebase.head} onto ${S.rebase.onto})` : ''}`); S.rebase = null; }
+}
+let rebaseBannerSeq = 0;
+async function renderRebaseBanner(banner, conflicts) {
+  const seq = ++rebaseBannerSeq;
+  const p = await GET('/api/rebase/progress').catch(() => ({ active: false }));
+  if (seq !== rebaseBannerSeq || !S.status || S.status.state !== 'rebasing') return;
+  S.rebase = p.active ? p : null;
+  if (p.active && p.head && !S.status.branch) $('#branch-name').textContent = `rebasing ${p.head}…`;
+  const where = p.active ? `<b>${esc(p.head || 'HEAD')}</b> onto <b>${esc(p.onto || '?')}</b>${p.total ? `, commit ${p.step} of ${p.total}` : ''}` : '';
+  const msg = p.active && p.message ? `<div class="rb-msg muted">Replaying: “${esc(p.message)}”</div>` : '';
+  banner.innerHTML = `<div><b>Rebase in progress.</b> ${where}${msg}
+      <div>${conflicts ? `${conflicts} conflicted file${conflicts > 1 ? 's' : ''}: fix them (or pick a side), mark them resolved, then Continue.` : 'No conflicts left. Continue to replay the next commit.'}</div></div>
+    <div class="actions"><button class="primary" id="rebase-continue" ${conflicts ? 'disabled' : ''}>Continue</button><button id="rebase-skip" title="Drop this commit and carry on">Skip commit</button><button id="rebase-abort">Abort rebase</button></div>`;
+  $('#rebase-continue').onclick = () => rebaseStep('continue');
+  $('#rebase-skip').onclick = async () => { if (await confirmBox('Skip this commit?', `The commit ${p.message ? `“${esc(p.message)}” ` : ''}is left out of the rebased branch and its changes are dropped.`, 'Skip commit', true)) rebaseStep('skip'); };
+  $('#rebase-abort').onclick = async () => {
+    if (await confirmBox('Abort rebase?', 'Your branch goes back to exactly how it was before the rebase started.', 'Abort rebase', true)) {
+      const r = await act(() => POST('/api/rebase/abort'), { okMsg: 'Rebase aborted' });
+      if (r) { S.rebase = null; S.commits = []; }
+    }
+  };
+}
+
 async function branchAction(a, br) {
   const cur = S.status.branch;
+  if (a === 'rebase') { await startRebase(br.name); return; }
   if (a === 'merge') {
     if (!(await confirmBox('Merge branch?', `Merge <b>${esc(br.name)}</b> into <b>${esc(cur || 'HEAD')}</b>.`, 'Merge'))) return;
     const r = await act(() => POST('/api/merge', { name: br.name }));

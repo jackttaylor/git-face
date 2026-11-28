@@ -20,15 +20,16 @@ Git Face is a friendly front end for git in the spirit of GitHub Desktop, wrappe
 8. [Map](#map)
 9. [Pulse](#pulse)
 10. [Switching branches from anywhere](#switching-branches-from-anywhere)
-11. [Push, pull and fetch](#push-pull-and-fetch)
-12. [Live watching](#live-watching)
-13. [GitHub, GitLab and self-hosted remotes](#github-gitlab-and-self-hosted-remotes)
-14. [Passwords, tokens and SSH](#passwords-tokens-and-ssh)
-15. [Keyboard and mouse](#keyboard-and-mouse)
-16. [Updating](#updating)
-17. [Troubleshooting](#troubleshooting)
-18. [Security](#security)
-19. [How it works and project layout](#how-it-works-and-project-layout)
+11. [Rebase](#rebase)
+12. [Push, pull and fetch](#push-pull-and-fetch)
+13. [Live watching](#live-watching)
+14. [GitHub, GitLab and self-hosted remotes](#github-gitlab-and-self-hosted-remotes)
+15. [Passwords, tokens and SSH](#passwords-tokens-and-ssh)
+16. [Keyboard and mouse](#keyboard-and-mouse)
+17. [Updating](#updating)
+18. [Troubleshooting](#troubleshooting)
+19. [Security](#security)
+20. [How it works and project layout](#how-it-works-and-project-layout)
 
 ---
 
@@ -187,7 +188,7 @@ Rebases and cherry-picks in progress are detected too. Finish those from the ter
 
 - Local branches (with ahead/behind counts against their upstream) and remote branches, newest first, with a filter box.
 - Click a branch to switch to it. Clicking a remote branch creates a local tracking branch.
-- Hover a branch to **merge it into the current branch**, **rename** it or **delete** it. Delete only removes the local copy, and it refuses to delete unmerged work unless you tick the box.
+- Hover a branch to **rebase the current branch onto it** (⤴, see [Rebase](#rebase)), **merge it into the current branch** (⤵), **rename** it or **delete** it. Delete only removes the local copy, and it refuses to delete unmerged work unless you tick the box.
 - **New branch** creates a branch from where you are and switches to it. Uncommitted changes come with you.
 
 ### Stash
@@ -263,9 +264,41 @@ Click the **Current branch** box in the top bar, from any view.
 - Type to filter, then click a branch or press **Enter**.
 - **Remote only** branches are listed too. Picking one checks it out as a local tracking branch.
 - **New** creates a branch with the name you typed and switches to it.
+- Hover a branch and click **Rebase onto** to rebase the current branch onto it (see [Rebase](#rebase)).
 - **Esc** or clicking outside closes the menu.
 
 If switching would overwrite uncommitted changes, Git Face offers to **stash them and switch**. Get them back later from Work → Stash.
+
+---
+
+## Rebase
+
+Rebasing moves your branch so it starts from the tip of another branch. Your commits are replayed one by one on top of it, giving a straight history with no merge commit. A typical use: your feature branch is behind `main`, and you want it up to date before opening a merge request.
+
+![Rebase onto, in the branch switcher](docs/rebase-menu.png)
+
+**Start a rebase** from either place:
+
+- **Branch switcher** (top bar, any view): hover the branch to rebase onto, such as `main`, and click **Rebase onto**.
+- **Work → Branches:** hover the branch and click **⤴**. Remote branches work too (for example `origin/main` after a Fetch).
+
+Git Face explains what will happen and asks you to confirm. Uncommitted changes are stashed for the rebase and put back afterwards (`git rebase --autostash`).
+
+**If a commit conflicts**, the rebase pauses and Git Face opens Work → Changes with a banner:
+
+![A rebase paused on a conflict](docs/rebase-conflict.png)
+
+> **Rebase in progress.** feature/login onto main, commit 2 of 5. Replaying: "Add login form"
+
+- Click a conflicted file to see it. During a rebase, **blue** is the branch you're rebasing onto and **green** is your commit being replayed (git swaps "ours" and "theirs" in a rebase; Git Face handles that for you).
+- Fix it in your editor, or click **Use my commit's version** / **Use main's version**, then **Mark resolved**.
+- **Continue** replays the next commit. It's greyed out until every conflict is resolved.
+- **Skip commit** leaves that one commit out and carries on.
+- **Abort rebase** puts your branch back exactly as it was before you started.
+
+**After rebasing a branch you'd already pushed**, its commits have new IDs, so the remote still has the old ones. The sync button changes to **Force push** instead of Pull (pulling would merge the old commits back in). Force push uses `--force-with-lease`, which refuses if someone else pushed to that branch since your last fetch. If you push normally and the remote rejects it, Git Face also offers a force push.
+
+Only rebase branches that you alone work on. Rebasing a shared branch rewrites history other people have built on.
 
 ---
 
@@ -279,6 +312,7 @@ The **sync button** in the top bar changes to fit the situation:
 | **Pull origin ↓n** | The remote has commits you don't | `git pull` |
 | **Push origin ↑n** | You have commits the remote doesn't | `git push` |
 | **Publish branch** | The branch isn't on the remote yet | `git push -u origin HEAD` |
+| **Force push ↑n** | You rebased a branch that was already pushed | `git push --force-with-lease` |
 | **No remote** | The repo has no remote | nothing |
 
 - **Pull** uses your own git settings (`pull.rebase`, `pull.ff`). If git refuses because the branches have diverged, the message tells you what to set, or pull from the terminal.

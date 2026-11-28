@@ -1,6 +1,6 @@
 {
   "name": "git-face",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "A friendly browser-based git client you open with `git open`. Works with any remote.",
   "bin": { "git-open": "bin/git-open" },
   "files": ["bin", "public", "server.js"],

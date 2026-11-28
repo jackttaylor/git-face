@@ -22,7 +22,7 @@ const GIT_ENV = Object.assign({}, process.env, {
 
 function runGit(cwd, args, opts = {}) {
   return new Promise((resolve) => {
-    const child = spawn('git', args, { cwd, env: GIT_ENV, windowsHide: true });
+    const child = spawn('git', args, { cwd, env: opts.env ? Object.assign({}, GIT_ENV, opts.env) : GIT_ENV, windowsHide: true });
     const out = [];
     const err = [];
     let size = 0;
@@ -343,6 +343,62 @@ function makeApi(repo) {
 
     async 'POST /api/merge/abort'() {
       await g(['merge', '--abort']);
+      return { ok: true };
+    },
+
+    // ---- rebase ----
+    // Replays the current branch's commits on top of `onto`. Uncommitted work is
+    // stashed and restored automatically (--autostash).
+    async 'POST /api/rebase'(b) {
+      const onto = String(b.onto || '').trim();
+      if (!onto || onto.startsWith('-')) throw Object.assign(new Error('Pick a branch to rebase onto'), { status: 400 });
+      await g(['rev-parse', '--verify', '--quiet', `${onto}^{commit}`]);
+      const res = await runGit(repo, ['rebase', '--autostash', onto], { env: { GIT_EDITOR: 'true' } });
+      if (res.code !== 0) {
+        if (/CONFLICT|could not apply|Resolve all conflicts/i.test(res.stdout + res.stderr)) return { ok: false, conflict: true, output: (res.stdout + res.stderr).trim() };
+        throw new GitError(res, ['rebase']);
+      }
+      return { ok: true, output: (res.stdout + res.stderr).trim() };
+    },
+
+    async 'GET /api/rebase/progress'() {
+      const gitDir = path.resolve(repo, (await g(['rev-parse', '--git-dir'])).stdout.trim());
+      const dir = ['rebase-merge', 'rebase-apply'].map((d) => path.join(gitDir, d)).find((d) => fs.existsSync(d));
+      if (!dir) return { active: false };
+      const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8').trim(); } catch { return ''; } };
+      const step = parseInt(read('msgnum') || read('next'), 10) || 0;
+      const total = parseInt(read('end') || read('last'), 10) || 0;
+      const head = read('head-name').replace(/^refs\/heads\//, '');
+      const ontoSha = read('onto');
+      let onto = ontoSha.slice(0, 7);
+      if (ontoSha) {
+        const n = await runGit(repo, ['name-rev', '--name-only', '--exclude=tags/*', ontoSha]);
+        if (n.code === 0 && n.stdout.trim() && n.stdout.trim() !== 'undefined') onto = n.stdout.trim().replace(/^remotes\//, '');
+      }
+      const msg = read('message').split('\n')[0];
+      return { active: true, step, total, head, onto, message: msg };
+    },
+
+    async 'POST /api/rebase/continue'() {
+      const res = await runGit(repo, ['rebase', '--continue'], { env: { GIT_EDITOR: 'true' } });
+      if (res.code !== 0) {
+        if (/CONFLICT|could not apply|Resolve all conflicts/i.test(res.stdout + res.stderr)) return { ok: false, conflict: true, output: (res.stdout + res.stderr).trim() };
+        throw new GitError(res, ['rebase']);
+      }
+      return { ok: true, output: (res.stdout + res.stderr).trim() };
+    },
+
+    async 'POST /api/rebase/skip'() {
+      const res = await runGit(repo, ['rebase', '--skip'], { env: { GIT_EDITOR: 'true' } });
+      if (res.code !== 0) {
+        if (/CONFLICT|could not apply/i.test(res.stdout + res.stderr)) return { ok: false, conflict: true, output: (res.stdout + res.stderr).trim() };
+        throw new GitError(res, ['rebase']);
+      }
+      return { ok: true };
+    },
+
+    async 'POST /api/rebase/abort'() {
+      await g(['rebase', '--abort']);
       return { ok: true };
     },
 
