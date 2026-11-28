@@ -1,9 +1,9 @@
 {
   "name": "git-face",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "description": "A friendly browser-based git client you open with `git open`. Works with any remote.",
   "bin": { "git-open": "bin/git-open" },
-  "files": ["bin", "public", "server.js"],
+  "files": ["bin", "public", "server.js", "ownership.js"],
   "engines": { "node": ">=18" },
   "license": "MIT"
 }

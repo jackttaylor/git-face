@@ -43,6 +43,8 @@
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/><path d="M3 4v4h4"/></svg><span>Replay</span></button>
   <button class="rail-btn" data-view="pulse" title="Activity, contributors and code map">
     <svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg><span>Pulse</span></button>
+  <button class="rail-btn" data-view="own" title="Code ownership: hotspots, bus factor and who knows what">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="10"/><rect x="13" y="3" width="8" height="6"/><rect x="13" y="11" width="8" height="10"/><circle cx="7" cy="17.5" r="2.2"/><path d="M3.5 22c.6-1.8 1.9-2.6 3.5-2.6s2.9.8 3.5 2.6"/></svg><span>Own</span></button>
 </nav>
 
 <div class="layout view active" id="view-workspace">
@@ -187,6 +189,20 @@
   </div>
   <div class="pulse" id="pulse"></div>
 </section>
+
+<section class="view viz-view" id="view-own">
+  <div class="viz-toolbar">
+    <div class="viz-title"><b>Ownership</b> <span class="muted" id="own-sub"></span></div>
+    <div class="seg" id="own-mode" role="group" aria-label="Heatmap colour">
+      <button data-m="hot" class="on" title="Where code changes most, weighted to the last 90 days">Hotspots</button>
+      <button data-m="bus" title="How many people hold over half the knowledge">Bus factor</button>
+      <button data-m="owner" title="Who knows each file best">Owners</button>
+      <button data-m="loss" title="Knowledge held by people who have stopped committing">Knowledge loss</button>
+    </div>
+    <select id="own-person" aria-label="Map one person's knowledge"><option value="-1">Map one person’s knowledge…</option></select>
+  </div>
+  <div class="pulse own" id="own"></div>
+</section>
 </div>
 <footer class="statusbar">
   <div class="sb-cell"><span class="led on" id="sb-led"></span><span class="sb-k">LINK</span><b id="sb-link">—</b></div>
@@ -204,6 +220,7 @@
 <script src="viz/map.js"></script>
 <script src="viz/replay.js"></script>
 <script src="viz/pulse.js"></script>
+<script src="viz/own.js"></script>
 <script src="viz/ops.js"></script>
 </body>
 </html>

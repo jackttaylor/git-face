@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { makeOwnership } = require('./ownership');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_OUTPUT = 20 * 1024 * 1024; // 20 MB cap on any single git output
@@ -134,6 +135,7 @@ function remoteWebUrl(url) {
 function makeApi(repo) {
   repo = path.resolve(repo);
   const g = (args, opts) => git(repo, args, opts);
+  const ownership = makeOwnership(repo, GIT_ENV);
 
   async function hostType(webUrl) {
     const cfg = await runGit(repo, ['config', '--get', 'gitface.hosttype']);
@@ -535,6 +537,15 @@ function makeApi(repo) {
         files.push([entry.slice(tab + 1), parseInt(meta[3], 10) || 0]);
       }
       return { files };
+    },
+
+    // Code ownership: knowledge/churn per file from history (cached per HEAD, incremental).
+    async 'GET /api/ownership'() { return ownership.get(); },
+    // Blame + commit timeline for one file or folder ('' = whole repo).
+    async 'GET /api/ownership/detail'(q) {
+      const p = String(q.path || '').replace(/^\/+/, '');
+      if (p.startsWith('-') || p.split('/').includes('..')) throw Object.assign(new Error('bad path'), { status: 400 });
+      return ownership.detail(p);
     },
 
     async 'GET /api/stash'() {

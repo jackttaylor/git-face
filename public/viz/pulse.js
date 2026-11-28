@@ -296,6 +296,7 @@
   let rt;
   window.addEventListener('resize', () => { if (P.running && P.loaded) { clearTimeout(rt); rt = setTimeout(codeMap, 150); } });
 
+  GF.squarify = squarify;
   GF.views.pulse = {
     show() { P.running = true; if (!P.loaded || P.stale) { P.stale = false; load(true); } },
     hide() { P.running = false; GF.hideTip(tip); },

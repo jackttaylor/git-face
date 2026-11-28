@@ -19,17 +19,18 @@ Git Face is a friendly front end for git in the spirit of GitHub Desktop, wrappe
 7. [Replay](#replay)
 8. [Map](#map)
 9. [Pulse](#pulse)
-10. [Switching branches from anywhere](#switching-branches-from-anywhere)
-11. [Rebase](#rebase)
-12. [Push, pull and fetch](#push-pull-and-fetch)
-13. [Live watching](#live-watching)
-14. [GitHub, GitLab and self-hosted remotes](#github-gitlab-and-self-hosted-remotes)
-15. [Passwords, tokens and SSH](#passwords-tokens-and-ssh)
-16. [Keyboard and mouse](#keyboard-and-mouse)
-17. [Updating](#updating)
-18. [Troubleshooting](#troubleshooting)
-19. [Security](#security)
-20. [How it works and project layout](#how-it-works-and-project-layout)
+10. [Ownership](#ownership)
+11. [Switching branches from anywhere](#switching-branches-from-anywhere)
+12. [Rebase](#rebase)
+13. [Push, pull and fetch](#push-pull-and-fetch)
+14. [Live watching](#live-watching)
+15. [GitHub, GitLab and self-hosted remotes](#github-gitlab-and-self-hosted-remotes)
+16. [Passwords, tokens and SSH](#passwords-tokens-and-ssh)
+17. [Keyboard and mouse](#keyboard-and-mouse)
+18. [Updating](#updating)
+19. [Troubleshooting](#troubleshooting)
+20. [Security](#security)
+21. [How it works and project layout](#how-it-works-and-project-layout)
 
 ---
 
@@ -123,7 +124,7 @@ A browser tab opens on Git Face for that repository. It works from any sub-folde
 ## The screen at a glance
 
 - **Top bar:** repository name, **current branch** (click to switch, see below), the **sync button** (Fetch / Pull / Push / Publish), a sparkline of commits over the last 30 days, the **Live** indicator, and links to open the repo or create a merge request on GitLab/GitHub.
-- **Left rail:** switches between the five views, **Ops**, **Work**, **Replay**, **Map** and **Pulse**.
+- **Left rail:** switches between the six views, **Ops**, **Work**, **Map**, **Replay**, **Pulse** and **Own**.
 - **Bottom status bar:** the remote host (**LINK**), branch and HEAD with ahead/behind counts, a **scrolling ticker** of the latest events, a UTC clock, and the **Git Face version** that's running.
 
 The app remembers which view and tab you were on last time.
@@ -252,6 +253,47 @@ Statistics for the current branch. Hover anything for exact numbers.
 - **When work happens:** commits by weekday and hour, in your local time.
 - **Top contributors** and **Hot files** (the files changed most often).
 - **Code map:** every file in HEAD as a box sized by bytes and coloured by type, grouped by folder. Click a folder to zoom in and use the breadcrumb to go back up.
+
+---
+
+## Ownership
+
+![Ownership heatmap](docs/ownership.png)
+
+**Own** in the left rail shows who knows which parts of the code, where the code is changing most, and where only one person understands it. It combines two sources:
+
+- **History (the whole repo, fast).** One pass over the commit history gives each file a *knowledge* score per person: the lines they added and changed, with recent work counting more (a one-year half-life, so a file you rewrote last month is "yours" more than one you wrote five years ago). Renames are followed. It also counts *churn*, with the last 90 days weighted most.
+- **Blame (what you select, accurate).** For the file or folder you pick, `git blame` counts who wrote the lines that exist today, and how old those lines are. Folders blame their 24 busiest files so it stays quick.
+
+**Heatmap.** Files are boxes sized by bytes and grouped by folder, like the Pulse code map. Click a folder's name to zoom in, click a file to select it, and use the breadcrumb to go back. The buttons in the toolbar change what the colour means:
+
+| Mode | Colour shows |
+|---|---|
+| **Hotspots** | Recent churn, from cool green to red. Hot files are where bugs and merge conflicts tend to happen. |
+| **Bus factor** | How many people hold over half the knowledge. **Red = 1** (one person; stronger red means more dominant), amber = 2, green = 3 or more. Folder headers show their own bus factor. |
+| **Owners** | Who knows each file best, one colour per person, brighter when they dominate it. |
+| **Knowledge loss** | How much of the knowledge sits with people who haven't committed for a year (relative to the newest commit), so nobody active may understand it. |
+| **One person** | Pick someone from the drop-down (or click their name under *Who knows what*) to see how much of each file they know. |
+
+**Side panel** (for the selected file, folder or the whole repo): bus factor, hotness, size, number of changes, last change; **Knowledge** per person from history; **Lines alive today** from blame, with an age bar; and **Activity**, a monthly commit chart for the last two years coloured by the most active people.
+
+**Lists underneath:**
+
+- **Hotspots:** the busiest files lately, with their main owner and bus factor.
+- **Bus factor risks:** folders where one person holds over half the knowledge, most important first (bigger, busier, more one-sided).
+- **Who knows what:** the top people, their share of all knowledge, when they last committed, and the folders they know best. Click a folder to jump to it.
+
+Headline numbers along the top: the repo's bus factor, the share of files with a single owner, knowledge held by inactive people, the top expert, and how many commits were scanned.
+
+![Ownership lists](docs/ownership-lists.png)
+
+**Speed on large repos.** The history pass reads the latest 30,000 commits once and is then cached for that HEAD. When you commit or pull, only the new commits are read. As a guide, a repo with 40,000 commits and 10,600 files takes about 3 seconds the first time and 0.1 seconds after a new commit. Blame runs only for what you select, is capped at 24 files and 15 seconds, and is cached too.
+
+**Good to know**
+
+- Names come from the commit author, after your `.mailmap`. If someone commits under two names, add a `.mailmap` to merge them.
+- Knowledge is an estimate from who changed what, not a measure of skill. Bulk changes (formatting, generated files, vendored code) inflate it. Blame ignores whitespace-only changes.
+- Binary files are counted in history but skipped by blame.
 
 ---
 
@@ -464,6 +506,7 @@ Remove the `theme.css` line from `public/index.html`.
 git-face/
 ├── bin/git-open        the `git open` command: start or reuse the server, open the browser
 ├── server.js           local HTTP server: runs git, serves the UI, watches files
+├── ownership.js        code ownership: history scan (cached, incremental) and blame
 ├── public/
 │   ├── index.html      page layout
 │   ├── app.js          Work view, top bar, branch menu, live updates, event log
@@ -474,7 +517,8 @@ git-face/
 │       ├── ops.js      Ops command centre
 │       ├── replay.js   Replay network animation
 │       ├── map.js      branch/commit map
-│       └── pulse.js    statistics and code map
+│       ├── pulse.js    statistics and code map
+│       └── own.js      ownership heatmap, bus factor, who knows what
 ├── docs/               screenshots used in this README
 ├── install.cmd         Windows installer
 ├── install.sh          macOS / Linux installer
